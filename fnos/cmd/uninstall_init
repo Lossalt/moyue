@@ -1,0 +1,3 @@
+#!/bin/bash
+# 墨阅 (moyue) pre-uninstall hook. The framework stops the app first.
+exit 0

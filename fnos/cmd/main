@@ -1,0 +1,231 @@
+#!/bin/bash
+#
+# 墨阅 (moyue) fnOS lifecycle entry point: start | stop | status.
+#
+# Invoked by the fnOS app framework. The package runs as its own user
+# (config/privilege run-as=package), so this script performs no privileged
+# operations. It also tolerates a missing TRIM_* environment when exercised
+# by hand from the source tree.
+
+APPNAME="moyue"
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
+APP_ROOT="$(cd "${SELF_DIR}/.." 2>/dev/null && pwd)"
+
+TRIM_APPDEST="${TRIM_APPDEST:-${APP_ROOT}/app}"
+TRIM_PKGVAR="${TRIM_PKGVAR:-${APP_ROOT}/var}"
+TRIM_PKGTMP="${TRIM_PKGTMP:-${APP_ROOT}/tmp}"
+ERR_FILE="${TRIM_TEMP_LOGFILE:-}"
+
+BIN="${TRIM_APPDEST}/bin/moyue"
+SOCKET_PATH="${TRIM_APPDEST}/app.sock"
+DATA_DIR="${TRIM_PKGVAR}/data"
+LOG_FILE="${TRIM_PKGVAR}/app.log"
+PID_FILE="${TRIM_PKGVAR}/app.pid"
+
+# The library lives in the declared data share (config/resource: moyue/library).
+# TRIM_DATA_SHARE_PATHS is a colon-separated list; use the first entry.
+LIBRARY_DIR=""
+if [ -n "${TRIM_DATA_SHARE_PATHS:-}" ]; then
+    LIBRARY_DIR="${TRIM_DATA_SHARE_PATHS%%:*}"
+fi
+if [ -z "$LIBRARY_DIR" ] || [ "$LIBRARY_DIR" = "/" ]; then
+    LIBRARY_DIR="${TRIM_PKGVAR}/library"
+fi
+LIBRARY_DIR="${LIBRARY_DIR%/}"
+[ -n "$LIBRARY_DIR" ] || LIBRARY_DIR="${TRIM_PKGVAR}/library"
+
+log_msg() {
+    # Do not create TRIM_PKGVAR here; status must stay read-only. If the
+    # directory is missing there is nowhere to log yet, so skip quietly.
+    [ -d "$TRIM_PKGVAR" ] || return 0
+    printf '%s - %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE" 2>/dev/null || true
+}
+
+fail_msg() {
+    log_msg "ERROR: $*"
+    if [ -n "$ERR_FILE" ]; then
+        printf '%s\n' "$*" >> "$ERR_FILE" 2>/dev/null || true
+    fi
+    printf '%s\n' "$*" >&2
+}
+
+read_pid() {
+    [ -f "$PID_FILE" ] || return 1
+    local pid
+    pid="$(head -n 1 "$PID_FILE" 2>/dev/null | tr -dc '0-9')"
+    [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null || return 1
+    printf '%s\n' "$pid"
+}
+
+# True only when the pid is alive and belongs to our binary, so a stale or
+# recycled pid can never make stop kill an unrelated process.
+is_our_process() {
+    local pid="$1" exe="" expected=""
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+
+    if [ -r "/proc/${pid}/exe" ]; then
+        exe="$(readlink "/proc/${pid}/exe" 2>/dev/null || true)"
+        expected="$(readlink -f "$BIN" 2>/dev/null || printf '%s' "$BIN")"
+        if [ -n "$exe" ] && [ "$exe" = "$expected" ]; then
+            return 0
+        fi
+    fi
+    if [ -r "/proc/${pid}/cmdline" ]; then
+        tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null | grep -Fq -- "$BIN" && return 0
+    fi
+    return 1
+}
+
+service_alive() {
+    local pid
+    pid="$(read_pid || true)"
+    if [ -n "$pid" ]; then
+        if is_our_process "$pid"; then
+            return 0
+        fi
+        rm -f "$PID_FILE" 2>/dev/null || true
+    fi
+    return 1
+}
+
+prepare_dirs() {
+    if [ ! -d "$TRIM_APPDEST" ]; then
+        fail_msg "package target directory does not exist: $TRIM_APPDEST"
+        return 1
+    fi
+    if ! mkdir -p "$TRIM_PKGVAR" "$DATA_DIR" "$LIBRARY_DIR" 2>/dev/null; then
+        fail_msg "cannot create runtime directories (pkgvar=${TRIM_PKGVAR}, data=${DATA_DIR}, library=${LIBRARY_DIR})"
+        return 1
+    fi
+    if ! touch "$LOG_FILE" 2>/dev/null; then
+        fail_msg "cannot write log file: $LOG_FILE"
+        return 1
+    fi
+    if [ ! -w "$LIBRARY_DIR" ]; then
+        fail_msg "library directory is not writable: $LIBRARY_DIR"
+        return 1
+    fi
+    if [ -n "${TRIM_PKGTMP:-}" ] && ! mkdir -p "$TRIM_PKGTMP" 2>/dev/null; then
+        fail_msg "cannot create temp directory: $TRIM_PKGTMP"
+        return 1
+    fi
+    return 0
+}
+
+start_app() {
+    if service_alive; then
+        log_msg "${APPNAME} is already running (pid $(read_pid))"
+        return 0
+    fi
+
+    if [ ! -x "$BIN" ]; then
+        fail_msg "application binary not found or not executable: $BIN"
+        return 1
+    fi
+
+    prepare_dirs || return 1
+
+    rm -f "$PID_FILE" 2>/dev/null || true
+    if [ -e "$SOCKET_PATH" ] && [ ! -S "$SOCKET_PATH" ]; then
+        fail_msg "socket path exists and is not a socket: $SOCKET_PATH"
+        return 1
+    fi
+    rm -f "$SOCKET_PATH" 2>/dev/null || true
+
+    log_msg "Starting ${APPNAME} (socket=${SOCKET_PATH}, data=${DATA_DIR}, library=${LIBRARY_DIR})"
+
+    if command -v nohup >/dev/null 2>&1; then
+        nohup "$BIN" -socket "$SOCKET_PATH" -data "$DATA_DIR" -library "$LIBRARY_DIR" \
+            >> "$LOG_FILE" 2>&1 < /dev/null &
+    else
+        "$BIN" -socket "$SOCKET_PATH" -data "$DATA_DIR" -library "$LIBRARY_DIR" \
+            >> "$LOG_FILE" 2>&1 < /dev/null &
+    fi
+    local pid=$!
+
+    if ! printf '%s\n' "$pid" > "$PID_FILE" 2>/dev/null; then
+        kill -TERM "$pid" 2>/dev/null || true
+        fail_msg "cannot write pid file: $PID_FILE"
+        return 1
+    fi
+
+    # Wait up to 10s for the process to bind its gateway socket.
+    local i=0
+    while [ "$i" -lt 100 ]; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            break
+        fi
+        if [ -S "$SOCKET_PATH" ]; then
+            log_msg "Started ${APPNAME} (pid ${pid})"
+            return 0
+        fi
+        sleep 0.1
+        i=$((i + 1))
+    done
+
+    if kill -0 "$pid" 2>/dev/null; then
+        kill -TERM "$pid" 2>/dev/null || true
+        sleep 0.2
+        kill -KILL "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PID_FILE" "$SOCKET_PATH" 2>/dev/null || true
+
+    fail_msg "${APPNAME} did not start within 10s (binary=${BIN}); see ${LOG_FILE}"
+    if [ -n "$ERR_FILE" ] && [ -r "$LOG_FILE" ]; then
+        tail -n 20 "$LOG_FILE" >> "$ERR_FILE" 2>/dev/null || true
+    fi
+    return 1
+}
+
+stop_app() {
+    local pid
+    pid="$(read_pid || true)"
+    if [ -n "$pid" ] && is_our_process "$pid"; then
+        log_msg "Stopping ${APPNAME} (pid ${pid})"
+        kill -TERM "$pid" 2>/dev/null || true
+        local i=0
+        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do
+            sleep 0.1
+            i=$((i + 1))
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            log_msg "${APPNAME} did not exit after 10s; sending SIGKILL"
+            kill -KILL "$pid" 2>/dev/null || true
+            sleep 0.2
+        fi
+    elif [ -n "$pid" ]; then
+        log_msg "pid ${pid} from ${PID_FILE} is not ${APPNAME}; not killing it"
+    fi
+    rm -f "$PID_FILE" "$SOCKET_PATH" 2>/dev/null || true
+    return 0
+}
+
+status_app() {
+    if service_alive; then
+        return 0
+    fi
+    return 3
+}
+
+usage_error() {
+    local msg="${1:-unknown argument}"
+    fail_msg "usage: main start|stop|status (${msg})"
+    return 1
+}
+
+case "${1:-}" in
+    start)
+        start_app
+        ;;
+    stop)
+        stop_app
+        ;;
+    status)
+        status_app
+        ;;
+    *)
+        usage_error "${1:-no command}"
+        ;;
+esac

@@ -1,0 +1,3 @@
+#!/bin/bash
+# 墨阅 (moyue) post-config hook. No configurable wizard fields.
+exit 0

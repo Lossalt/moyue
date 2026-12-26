@@ -1,0 +1,4 @@
+#!/bin/bash
+# 墨阅 (moyue) post-install hook. fnOS creates the declared data share;
+# cmd/main prepares its own runtime directories on start.
+exit 0

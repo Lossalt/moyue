@@ -1,0 +1,14 @@
+{
+  "data-share": {
+    "shares": [
+      {
+        "name": "moyue/library",
+        "permission": {
+          "rw": [
+            "moyue"
+          ]
+        }
+      }
+    ]
+  }
+}

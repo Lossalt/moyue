@@ -1,0 +1,4 @@
+#!/bin/bash
+# 墨阅 (moyue) install pre-check. No privileged preparation is required;
+# cmd/main creates its runtime directories on start.
+exit 0

@@ -1,0 +1,3 @@
+#!/bin/bash
+# 墨阅 (moyue) post-upgrade hook. Nothing to migrate.
+exit 0

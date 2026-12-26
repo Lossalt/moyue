@@ -1,0 +1,3 @@
+#!/bin/bash
+# 墨阅 (moyue) pre-config hook. No configurable wizard fields.
+exit 0

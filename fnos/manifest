@@ -1,0 +1,12 @@
+appname               = moyue
+version               = 1.0.0
+display_name          = 墨阅
+desc                  = 墨阅：轻量的本地 EPUB 阅读器，支持导入、阅读、书库检索与全文搜索，通过 fnOS 统一网关访问。
+source                = thirdparty
+platform              = x86
+maintainer            = Lossalt
+os_min_version        = 1.1.3100
+desktop_uidir         = ui
+desktop_applaunchname = moyue.main
+ctl_stop              = true
+checkport             = false

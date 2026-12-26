@@ -1,0 +1,4 @@
+#!/bin/bash
+# 墨阅 (moyue) post-uninstall hook. Deliberately keeps the user's library
+# data share and package runtime data; remove them manually if desired.
+exit 0

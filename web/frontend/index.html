@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="paper" data-font="serif">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>墨阅 · 轻量 EPUB 阅读</title>
+<link rel="icon" type="image/png" href="favicon.png">
+<script>
+/* Compute the app base path before any relative asset is requested. */
+(function () {
+  var path = location.pathname;
+  var base;
+  if (path.charAt(path.length - 1) === '/') {
+    base = path;
+  } else {
+    var last = path.slice(path.lastIndexOf('/') + 1);
+    if (/\.[a-zA-Z0-9]+$/.test(last)) base = path.slice(0, path.lastIndexOf('/') + 1);
+    else base = path + '/';
+  }
+  if (!document.querySelector('base')) {
+    document.write('<base href="' + base.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '">');
+  }
+  /* Apply the last known reading settings before first paint to avoid a theme flash. */
+  try {
+    var raw = localStorage.getItem('moyue:settings:v1');
+    if (raw) {
+      var s = JSON.parse(raw);
+      var root = document.documentElement;
+      if (s && typeof s === 'object') {
+        if (s.theme === 'paper' || s.theme === 'celadon' || s.theme === 'night') root.setAttribute('data-theme', s.theme);
+        if (s.font === 'serif' || s.font === 'sans' || s.font === 'kai') root.setAttribute('data-font', s.font);
+        var size = Number(s.size), line = Number(s.line);
+        if (isFinite(size) && size >= 13 && size <= 40) root.style.setProperty('--read-size', Math.round(size) + 'px');
+        if (isFinite(line) && line >= 1.2 && line <= 3) root.style.setProperty('--read-line', String(Math.round(line * 10) / 10));
+      }
+    }
+  } catch (e) {}
+})();
+</script>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ============ Library ============ -->
+  <section id="library-view" class="view library-view" aria-label="书库">
+    <header class="lib-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">墨</span>
+        <div class="brand-text">
+          <h1>墨阅</h1>
+          <p>轻量 EPUB 阅读</p>
+        </div>
+      </div>
+      <div class="lib-actions">
+        <button type="button" id="global-search-btn" class="btn ghost">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <span>全文检索</span>
+        </button>
+        <button type="button" id="scan-btn" class="btn ghost">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4h-4"/></svg>
+          <span>刷新书库</span>
+        </button>
+        <button type="button" id="upload-btn" class="btn primary">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 16V5"/><path d="m7.5 9.5 4.5-4.5 4.5 4.5"/><path d="M5 19h14"/></svg>
+          <span>导入 EPUB</span>
+        </button>
+        <input type="file" id="file-input" accept=".epub,application/epub+zip" multiple hidden>
+      </div>
+    </header>
+
+    <div class="lib-toolbar">
+      <div class="search-field library-search-field">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <input type="text" inputmode="search" role="searchbox" id="library-search" placeholder="搜索书名、作者" autocomplete="off" aria-label="筛选书库">
+        <button type="button" id="library-search-clear" class="field-clear" aria-label="清除筛选" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <span id="library-count" class="library-count" aria-live="polite"></span>
+    </div>
+
+    <div id="upload-progress" class="upload-progress" role="status" aria-live="polite" hidden>
+      <span id="upload-progress-label" class="upload-progress-label">正在导入…</span>
+      <span class="upload-progress-bar" aria-hidden="true"><i id="upload-progress-fill"></i></span>
+      <span id="upload-progress-percent" class="upload-progress-percent">0%</span>
+    </div>
+
+    <div id="library-loading" class="library-loading" aria-label="正在加载书库">
+      <div class="skeleton-card" aria-hidden="true">
+        <div class="skeleton-block skeleton-cover"></div><div class="skeleton-block skeleton-line"></div><div class="skeleton-block skeleton-line short"></div>
+      </div>
+      <div class="skeleton-card" aria-hidden="true">
+        <div class="skeleton-block skeleton-cover"></div><div class="skeleton-block skeleton-line"></div><div class="skeleton-block skeleton-line short"></div>
+      </div>
+      <div class="skeleton-card" aria-hidden="true">
+        <div class="skeleton-block skeleton-cover"></div><div class="skeleton-block skeleton-line"></div><div class="skeleton-block skeleton-line short"></div>
+      </div>
+      <div class="skeleton-card" aria-hidden="true">
+        <div class="skeleton-block skeleton-cover"></div><div class="skeleton-block skeleton-line"></div><div class="skeleton-block skeleton-line short"></div>
+      </div>
+    </div>
+
+    <div id="library-error" class="state-panel error" role="alert" hidden>
+      <span class="state-icon" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.2h.01"/></svg>
+      </span>
+      <h2>没能加载书库</h2>
+      <p id="library-error-message">请检查连接后重试。</p>
+      <div class="state-actions">
+        <button type="button" id="library-retry-btn" class="btn primary">重试</button>
+      </div>
+    </div>
+
+    <div id="library-empty" class="state-panel" hidden>
+      <span class="state-icon" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      </span>
+      <h2>书库还是空的</h2>
+      <p>导入 EPUB 文件开始阅读。也可以把文件直接拖到这个页面。</p>
+      <div class="state-actions">
+        <button type="button" id="empty-upload-btn" class="btn primary">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 16V5"/><path d="m7.5 9.5 4.5-4.5 4.5 4.5"/><path d="M5 19h14"/></svg>
+          <span>导入 EPUB</span>
+        </button>
+        <button type="button" id="empty-scan-btn" class="btn">扫描书库</button>
+      </div>
+    </div>
+
+    <div id="library-nomatch" class="state-panel" hidden>
+      <span class="state-icon" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+      </span>
+      <h2>没有匹配的书籍</h2>
+      <p>换个书名或作者试试。</p>
+      <div class="state-actions">
+        <button type="button" id="nomatch-clear-btn" class="btn">清除搜索</button>
+      </div>
+    </div>
+
+    <ul id="library-grid" class="book-grid" aria-label="书籍列表" hidden></ul>
+
+    <div id="drop-overlay" class="drop-overlay" aria-hidden="true" hidden>
+      <div class="drop-card">
+        <span class="drop-icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 16V5"/><path d="m7.5 9.5 4.5-4.5 4.5 4.5"/><path d="M5 19h14"/></svg>
+        </span>
+        <strong>松开即可导入</strong>
+        <span>支持 .epub 文件，可一次拖入多本</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ Reader ============ -->
+  <section id="reader-view" class="view reader-view" aria-label="阅读器" hidden>
+    <header class="reader-topbar" id="reader-topbar">
+      <button type="button" id="reader-back" class="tool-btn reader-back" aria-label="返回书库" title="返回书库">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m14 6-6 6 6 6"/></svg>
+        <span class="label">书库</span>
+      </button>
+      <div class="reader-book-title" id="reader-book-title">墨阅</div>
+      <div class="reader-actions">
+        <button type="button" id="toc-btn" class="tool-btn" aria-label="目录" title="目录">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></svg>
+          <span class="label">目录</span>
+        </button>
+        <button type="button" id="reader-search-btn" class="tool-btn" aria-label="全文搜索" title="全文搜索">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <span class="label">搜索</span>
+        </button>
+        <button type="button" id="settings-btn" class="tool-btn aa-btn" aria-label="阅读设置" title="阅读设置">Aa</button>
+      </div>
+    </header>
+
+    <main class="reader-main" id="reader-main">
+      <div id="reader-loading" class="reader-loading" role="status">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>正在加载…</span>
+      </div>
+
+      <div id="reader-error" class="state-panel error reader-error" role="alert" hidden>
+        <span class="state-icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16.2h.01"/></svg>
+        </span>
+        <h2>加载失败</h2>
+        <p id="reader-error-message">请稍后重试。</p>
+        <div class="state-actions">
+          <button type="button" id="reader-retry-btn" class="btn primary">重试</button>
+        </div>
+      </div>
+
+      <article id="chapter" class="chapter" hidden>
+        <h1 id="chapter-title" class="chapter-title"></h1>
+        <div id="chapter-body" class="chapter-body"></div>
+        <nav class="chapter-nav" aria-label="章节导航">
+          <button type="button" id="prev-btn" class="btn chapter-nav-btn" disabled>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m14 6-6 6 6 6"/></svg>
+            <span>上一章</span>
+          </button>
+          <button type="button" id="next-btn" class="btn chapter-nav-btn next" disabled>
+            <span>下一章</span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m10 6 6 6-6 6"/></svg>
+          </button>
+        </nav>
+      </article>
+    </main>
+
+    <footer class="reader-status" aria-live="off">
+      <span id="status-text" class="status-text">第 1/1 章 · 本章 0% · 全书 0%</span>
+      <span class="status-bar" aria-hidden="true"><i id="status-bar-fill"></i></span>
+    </footer>
+  </section>
+
+  <!-- ============ TOC ============ -->
+  <div id="toc-layer" class="layer" hidden>
+    <div class="layer-backdrop" data-close="toc"></div>
+    <aside class="drawer drawer-left" role="dialog" aria-modal="true" aria-labelledby="toc-heading">
+      <div class="drawer-head">
+        <h2 id="toc-heading">目录</h2>
+        <span id="toc-count" class="drawer-sub"></span>
+        <button type="button" class="icon-btn" data-close="toc" aria-label="关闭目录">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <ul id="toc-list" class="toc-list"></ul>
+        <p id="toc-empty" class="panel-hint" hidden>这本书没有目录。</p>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ============ In-book full text search ============ -->
+  <div id="book-search-layer" class="layer" hidden>
+    <div class="layer-backdrop" data-close="book-search"></div>
+    <aside class="drawer drawer-right" role="dialog" aria-modal="true" aria-labelledby="book-search-heading">
+      <div class="drawer-head">
+        <h2 id="book-search-heading">全文搜索</h2>
+        <span id="book-search-book-title" class="drawer-sub"></span>
+        <button type="button" class="icon-btn" data-close="book-search" aria-label="关闭搜索">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <form id="book-search-form" class="panel-search" role="search" novalidate>
+        <div class="search-field">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <input type="text" inputmode="search" role="searchbox" id="book-search-input" placeholder="输入关键词，搜索本书全文" autocomplete="off" aria-label="搜索本书全文" enterkeyhint="search">
+          <button type="button" id="book-search-clear" class="field-clear" aria-label="清空搜索" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <button type="submit" class="btn primary">搜索</button>
+      </form>
+      <div class="drawer-body">
+        <div id="book-search-status" class="panel-status panel-hint">输入关键词，搜索本书全文。</div>
+        <ul id="book-search-results" class="search-results" hidden></ul>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ============ Global full text search ============ -->
+  <div id="global-search-layer" class="layer" hidden>
+    <div class="layer-backdrop" data-close="global-search"></div>
+    <aside class="drawer drawer-right" role="dialog" aria-modal="true" aria-labelledby="global-search-heading">
+      <div class="drawer-head">
+        <h2 id="global-search-heading">全文检索</h2>
+        <span class="drawer-sub">整个书库</span>
+        <button type="button" class="icon-btn" data-close="global-search" aria-label="关闭检索">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <form id="global-search-form" class="panel-search" role="search" novalidate>
+        <div class="search-field">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <input type="text" inputmode="search" role="searchbox" id="global-search-input" placeholder="搜索所有书籍的正文" autocomplete="off" aria-label="搜索整个书库" enterkeyhint="search">
+          <button type="button" id="global-search-clear" class="field-clear" aria-label="清空检索" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <button type="submit" class="btn primary">检索</button>
+      </form>
+      <div class="drawer-body">
+        <div id="global-search-status" class="panel-status panel-hint">在整个书库中搜索正文内容。</div>
+        <ul id="global-search-results" class="search-results" hidden></ul>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ============ Reading settings ============ -->
+  <div id="settings-layer" class="layer" hidden>
+    <div class="layer-backdrop" data-close="settings"></div>
+    <aside class="drawer drawer-right" role="dialog" aria-modal="true" aria-labelledby="settings-heading">
+      <div class="drawer-head">
+        <h2 id="settings-heading">阅读设置</h2>
+        <span class="drawer-sub">自动保存</span>
+        <button type="button" class="icon-btn" data-close="settings" aria-label="关闭设置">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <div class="settings-body">
+          <div class="setting-group">
+            <div class="setting-label"><span>主题</span></div>
+            <div class="segmented" role="group" aria-label="主题">
+              <button type="button" class="seg-btn" data-theme-value="paper" aria-pressed="false"><span class="swatch swatch-paper" aria-hidden="true"></span>纸黄</button>
+              <button type="button" class="seg-btn" data-theme-value="celadon" aria-pressed="false"><span class="swatch swatch-celadon" aria-hidden="true"></span>青瓷</button>
+              <button type="button" class="seg-btn" data-theme-value="night" aria-pressed="false"><span class="swatch swatch-night" aria-hidden="true"></span>夜读</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label"><span>字体</span></div>
+            <div class="segmented" role="group" aria-label="字体">
+              <button type="button" class="seg-btn seg-font-serif" data-font-value="serif" aria-pressed="false">宋体</button>
+              <button type="button" class="seg-btn seg-font-sans" data-font-value="sans" aria-pressed="false">黑体</button>
+              <button type="button" class="seg-btn seg-font-kai" data-font-value="kai" aria-pressed="false">楷体</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label"><span>字号</span><span id="size-value" class="setting-value">19</span></div>
+            <div class="stepper">
+              <button type="button" id="size-minus" class="icon-btn step-btn" aria-label="减小字号">−</button>
+              <input type="range" id="size-range" min="13" max="40" step="1" value="19" aria-label="字号">
+              <button type="button" id="size-plus" class="icon-btn step-btn" aria-label="增大字号">+</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label"><span>行距</span><span id="line-value" class="setting-value">1.5</span></div>
+            <div class="stepper">
+              <button type="button" id="line-minus" class="icon-btn step-btn" aria-label="减小行距">−</button>
+              <input type="range" id="line-range" min="1.2" max="3" step="0.1" value="1.5" aria-label="行距">
+              <button type="button" id="line-plus" class="icon-btn step-btn" aria-label="增大行距">+</button>
+            </div>
+          </div>
+
+          <p class="settings-note">设置会立即生效，并自动保存到服务器。</p>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ============ Confirm dialog ============ -->
+  <div id="confirm-layer" class="modal-layer" hidden>
+    <div class="modal-backdrop" data-close="confirm"></div>
+    <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+      <h2 id="confirm-title">确认</h2>
+      <p id="confirm-message"></p>
+      <div class="modal-actions">
+        <button type="button" id="confirm-cancel" class="btn">取消</button>
+        <button type="button" id="confirm-ok" class="btn danger">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-host" class="toast-host" role="status" aria-live="polite"></div>
+</div>
+
+<noscript>
+  <div class="noscript">墨阅需要启用 JavaScript 才能使用。</div>
+</noscript>
+</body>
+</html>

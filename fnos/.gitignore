@@ -1,0 +1,6 @@
+.tools/
+app/bin/
+var/
+tmp/
+*.fpk
+app.sock
